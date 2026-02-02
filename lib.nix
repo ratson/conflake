@@ -26,6 +26,7 @@ let
     mapAttrsRecursive
     mergeAttrs
     nameValuePair
+    optionalAttrs
     pipe
     recursiveUpdate
     remove
@@ -132,22 +133,14 @@ let
   mkOutputs =
     {
       inputs,
-      src ? null,
+      src,
       systems ? lib.systems.flakeExposed,
-      loadArgs ? { },
+      importArgs ? { },
       perSystem ? _: { },
       outputs ? { },
     }:
     let
-      root =
-        if src == null then
-          inputs.self or throw "unable to resolve `inputs.self` for `src`, please provide `src` for indexing"
-        else if isPath src then
-          src
-        else
-          throw "`src` should be a path: not ${typeOf src}, e.g. `./.` or `./nix`";
-
-      index' = collectIndex { inherit root; };
+      index' = collectIndex { root = src; };
 
       index = mapAttrs' (
         k: v: nameValuePair k (if elem k systemKeys then genAttrs systems (_: v) else v)
@@ -161,11 +154,12 @@ let
         let
           p0 = head p;
           args = {
-            inherit inputs lib;
+            inherit inputs lib src;
             attrPath = p;
             filePath = f;
           }
-          // (attrByPath p { } loadArgs);
+          // (attrByPath [ "__all" ] { } importArgs)
+          // (attrByPath p { } importArgs);
         in
         if elem p0 systemKeys then
           let
@@ -175,16 +169,13 @@ let
 
             args' =
               systemArgs
-              // (
-                if loadArgs ? perSystem then
-                  pipe systemArgs [
-                    loadArgs.perSystem
-                    (mapAttrs (_: v: { ${system} = v; }))
-                    (attrByPath p { })
-                  ]
-                else
-                  { }
-              );
+              // (optionalAttrs (importArgs ? perSystem) (
+                pipe systemArgs [
+                  importArgs.perSystem
+                  (mapAttrs (_: v: { ${system} = v; }))
+                  (attrByPath p { })
+                ]
+              ));
             f' = import f args';
           in
           if
@@ -201,10 +192,12 @@ let
           import f args
       ) index;
 
-      invalidSystemKeys = intersectLists (attrNames loadArgs) systemKeys;
+      invalidSystemKeys = intersectLists (attrNames importArgs) systemKeys;
     in
+    assert assertMsg (isPath src)
+      "expect `src` to be a path: not ${typeOf src}, e.g. use `./.` or `./nix`";
     assert assertMsg (length invalidSystemKeys == 0)
-      "unexpected system dependent attrsets in `loaderArgs`: move these keys ${toPretty { } invalidSystemKeys} to under `loadArgs.perSystem`";
+      "unexpected system dependent attrsets in `importArgs`: move these keys ${toPretty { } invalidSystemKeys} to under `importArgs.perSystem`";
     recursiveUpdate (recursiveUpdate fsOutputs systemOutputs) outputs;
 in
 {
