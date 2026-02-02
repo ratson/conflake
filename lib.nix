@@ -1,9 +1,19 @@
 lib:
 
 let
+  inherit (builtins)
+    attrNames
+    attrValues
+    length
+    mapAttrs
+    ;
+  inherit (lib.asserts) assertMsg;
+  inherit (lib.generators) toPretty;
+
   systemKeys = [
     "devShells"
     "formatter"
+    "legacyPackages"
     "packages"
   ];
 
@@ -22,7 +32,7 @@ let
     }@args:
     lib.pipe path [
       builtins.readDir
-      (builtins.mapAttrs (
+      (mapAttrs (
         name: type:
         let
           args' = args // {
@@ -42,18 +52,18 @@ let
         else
           null
       ))
-      builtins.attrValues
+      attrValues
       (lib.remove null)
       builtins.listToAttrs
     ];
 
-  selectAttr = attr: builtins.mapAttrs (_: v: v.${attr} or { });
+  selectAttr = attr: mapAttrs (_: v: v.${attr} or { });
 
   transposeAttrs =
     attrs:
     lib.pipe attrs [
-      (builtins.mapAttrs (k: builtins.mapAttrs (_: v: { ${k} = v; })))
-      builtins.attrValues
+      (mapAttrs (k: mapAttrs (_: v: { ${k} = v; })))
+      attrValues
       (lib.foldAttrs lib.mergeAttrs { })
     ];
 
@@ -85,7 +95,7 @@ let
     inputs: system:
     let
       pkgs = inputs.nixpkgs.legacyPackages.${system};
-      inputs' = builtins.mapAttrs (_: selectAttr system) inputs;
+      inputs' = mapAttrs (_: selectAttr system) inputs;
     in
     {
       inherit
@@ -105,7 +115,6 @@ let
       perSystem ? _: { },
       outputs ? { },
     }:
-
     let
       root =
         if src == null then
@@ -151,14 +160,22 @@ let
                     file = f;
                   })
                   loadArgs.perSystem
-                  (builtins.mapAttrs (_: v: { ${system} = v; }))
+                  (mapAttrs (_: v: { ${system} = v; }))
                   (lib.attrByPath p null)
                 ]
               else
                 null;
           in
-          if p0 == "packages" then pkgs.callPackage f (if args' == null then { } else args') else f
-
+          if
+            builtins.elem p0 [
+              "devShells"
+              "legacyPackages"
+              "packages"
+            ]
+          then
+            pkgs.callPackage f (if args' == null then { } else args')
+          else
+            f
         else if lib.hasSuffix "Configurations" p0 then
           import f (
             {
@@ -172,7 +189,11 @@ let
         else
           f
       ) index;
+
+      invalidSystemKeys = lib.intersectLists (attrNames loadArgs) systemKeys;
     in
+    assert assertMsg (length invalidSystemKeys == 0)
+      "unexpected system dependent attrsets in `loaderArgs`: move these keys ${toPretty { } invalidSystemKeys} to under `loadArgs.perSystem`";
     lib.recursiveUpdate (lib.recursiveUpdate fsOutputs systemOutputs) outputs;
 in
 {
