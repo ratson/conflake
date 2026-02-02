@@ -9,7 +9,7 @@
     {
       inherit (conflake) __functor;
 
-      lib = conflake;
+      lib = { inherit conflake; };
     };
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
