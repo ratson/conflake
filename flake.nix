@@ -1,19 +1,24 @@
 {
-  description = "A convention-based configuration framework for Nix Flakes.";
+  description = "A simple, convention-based, opinionated toolkit for authoring Nix Flakes.";
 
   outputs =
-    { nixpkgs, ... }@inputs:
+    inputs:
     let
-      conflake = import ./lib.nix nixpkgs.lib;
+      conflake = import ./nix/conflake.nix inputs;
     in
     conflake {
       inherit inputs;
-      src = ./.;
+
+      src = ./nix;
 
       perSystem =
         { pkgs, ... }:
         {
-          formatter = pkgs.nixfmt-tree;
+          devShells.default = pkgs.mkShell {
+            packages = builtins.attrValues {
+              inherit (pkgs) bun oxfmt;
+            };
+          };
         };
 
       outputs = {
