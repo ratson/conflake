@@ -7,9 +7,10 @@ let
     elem
     getAttr
     hasAttr
-    isAttrs
     intersectAttrs
+    isAttrs
     isPath
+    isString
     length
     listToAttrs
     mapAttrs
@@ -35,13 +36,16 @@ let
     makeScope
     mapAttrsRecursive
     mergeAttrs
+    mergeAttrsList
     mkIf
     mkMerge
     mkOption
     mkOptionDefault
     mkOptionType
+    mkPackageOption
     nameValuePair
     optional
+    optionalAttrs
     pipe
     remove
     removePrefix
@@ -52,6 +56,7 @@ let
     ;
 
   inherit (lib.types)
+    bool
     coercedTo
     deferredModuleWith
     either
@@ -59,6 +64,7 @@ let
     lazyAttrsOf
     listOf
     nonEmptyStr
+    nullOr
     oneOf
     package
     raw
@@ -235,7 +241,7 @@ let
       specialArgs,
       src,
       ...
-    }:
+    }@toplevel:
     let
       config' = config;
       baseArgs =
@@ -297,7 +303,7 @@ let
           imports = [
             (setDefaultModuleLocation "${src}/+<dir>" { config = fsSystemOutputs; })
           ]
-          ++ optional options.outputs.isDefined (
+          ++ optional toplevel.options.outputs.isDefined (
             setDefaultModuleLocation "${src}#flake.outputs" {
               config = pipe config'.outputs [
                 (intersectAttrs systemOptionsBase)
@@ -309,11 +315,15 @@ let
 
           freeformType = lazyAttrsOf unspecified;
 
-          options = mapAttrs (_: mkOption) (
-            lib.recursiveUpdate systemOptionsBase {
-              formatter.default = pkgs.nixfmt-tree;
-            }
-          );
+          options = pipe systemOptionsBase [
+            (flip removeAttrs (optional (config'.formatter == null) "formatter"))
+            (mapAttrs (_: mkOption))
+            (flip mergeAttrs (
+              optionalAttrs (isString config'.formatter) {
+                formatter = mkPackageOption pkgs config'.formatter { };
+              }
+            ))
+          ];
 
           config = {
             _module.args = systemArgs;
@@ -364,8 +374,11 @@ let
         };
 
         formatter = mkOption {
-          type = lib.types.bool;
-          default = true;
+          type = pipe nonEmptyStr [
+            nullOr
+            (coercedTo bool (x: if x then "nixfmt-tree" else null))
+          ];
+          default = null;
         };
 
         index = mkOption {
@@ -395,7 +408,6 @@ let
           type = types.outputs;
           readOnly = true;
           apply = flip pipe [
-            (flip removeAttrs (optional (!config.formatter) "formatter"))
             config.transform
           ];
         };
@@ -433,11 +445,11 @@ let
                   (scope: config.perSystem system (pkgs // scope) pkgs)
                   (
                     x:
-                    x.legacyPackages
-                    // x.packages
-                    // {
-                      _outputs_ = x;
-                    }
+                    mergeAttrsList [
+                      x.legacyPackages
+                      x.packages
+                      { _outputs_ = x; }
+                    ]
                   )
                 ]
               );

@@ -9,6 +9,8 @@
     conflake ./nix {
       inherit inputs;
 
+      formatter = true;
+
       perSystem =
         { pkgs, ... }:
         {
