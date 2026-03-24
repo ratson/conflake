@@ -55,6 +55,7 @@ let
   inherit (lib.types)
     coercedTo
     deferredModuleWith
+    either
     functionTo
     lazyAttrsOf
     listOf
@@ -213,6 +214,12 @@ let
 
     packages = lazyAttrsOf package;
 
+    path = lib.types.path // {
+      check = isPath;
+    };
+
+    pathTree = lazyAttrsOf (either self.path self.pathTree);
+
     systems = pipe (uniq (listOf nonEmptyStr)) [
       (coercedTo package import)
     ];
@@ -234,14 +241,13 @@ let
         systemKeys
         ;
 
+      config' = config;
       baseArgs = config._module.args // {
+        inherit config';
         inherit (config) inputs src;
-        config' = config;
       };
 
-      index = collectIndex { root = config.src; };
-
-      fsOutputs = pipe index [
+      fsOutputs = pipe config.index [
         (flip removeAttrs (attrNames systemOptionsBase))
         (mapAttrsRecursive (
           p: f:
@@ -265,12 +271,11 @@ let
         let
           inherit (pkgs) callPackage;
 
-          inputs' = mapAttrs (_: selectAttr system) baseArgs.inputs;
           systemArgs = baseArgs // {
-            inherit inputs';
+            inputs' = mapAttrs (_: selectAttr system) baseArgs.inputs;
           };
 
-          fsSystemOutputs = pipe index [
+          fsSystemOutputs = pipe config'.index [
             (intersectAttrs systemOptionsBase)
             (mapAttrsRecursive (
               p: f:
@@ -320,9 +325,7 @@ let
         };
 
         src = mkOption {
-          type = lib.types.path // {
-            check = isPath;
-          };
+          type = types.path;
         };
 
         outputs = mkOption {
@@ -364,6 +367,11 @@ let
         formatter = mkOption {
           type = lib.types.bool;
           default = true;
+        };
+
+        index = mkOption {
+          type = types.pathTree;
+          default = collectIndex { root = config.src; };
         };
 
         transform = mkOption {
@@ -411,7 +419,7 @@ let
         };
 
         systemOutputs = mkOption {
-          type = lazyAttrsOf unspecified;
+          type = lazyAttrsOf (lazyAttrsOf unspecified);
           readOnly = true;
           internal = true;
         };
