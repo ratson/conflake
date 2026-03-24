@@ -233,14 +233,6 @@ let
       ...
     }:
     let
-      inherit (config)
-        flakePath
-        outputs
-        src
-        packageKeys
-        systemKeys
-        ;
-
       config' = config;
       baseArgs = config._module.args // {
         inherit config';
@@ -269,8 +261,6 @@ let
           ...
         }:
         let
-          inherit (pkgs) callPackage;
-
           systemArgs = baseArgs // {
             inputs' = mapAttrs (_: selectAttr system) baseArgs.inputs;
           };
@@ -287,17 +277,17 @@ let
                 };
                 f' = import f importArgs;
               in
-              if elem p0 packageKeys then callPackage f' { } else f'
+              if elem p0 config'.packageKeys then pkgs.callPackage f' { } else f'
             ))
           ];
         in
         {
           imports = [
-            (setDefaultModuleLocation "${src}/+<dir>" { config = fsSystemOutputs; })
+            (setDefaultModuleLocation "${config'.src}/+<dir>" { config = fsSystemOutputs; })
           ]
           ++ optional options.outputs.isDefined (
-            setDefaultModuleLocation "${flakePath}#outputs" {
-              config = pipe outputs [
+            setDefaultModuleLocation "${config'.flakePath}#outputs" {
+              config = pipe config'.outputs [
                 (intersectAttrs systemOptionsBase)
                 (filterAttrs (_: hasAttr system))
                 (mapAttrs (_: getAttr system))
@@ -307,7 +297,7 @@ let
 
           freeformType = lazyAttrsOf unspecified;
 
-          options = mapAttrs (k: mkOption) (
+          options = mapAttrs (_: mkOption) (
             recursiveUpdate systemOptionsBase {
               formatter.default = pkgs.nixfmt-tree;
             }
@@ -395,7 +385,7 @@ let
         flakePath = mkOption {
           type = lib.types.path;
           readOnly = true;
-          default = "${config.inputs.self or src}/flake.nix";
+          default = "${config.inputs.self or config.src}/flake.nix";
         };
 
         finalOutputs = mkOption {
@@ -455,7 +445,7 @@ let
         ];
 
         finalOutputs = mkMerge [
-          (mkIf options.outputs.isDefined (removeAttrs outputs systemKeys))
+          (mkIf options.outputs.isDefined (removeAttrs config.outputs config.systemKeys))
           fsOutputs
           config.systemOutputs
         ];
@@ -489,5 +479,10 @@ in
     types
     ;
 
-  __functor = _: m: (evalConflakeModule m).config.finalOutputs;
+  __functor =
+    _:
+    flip pipe [
+      evalConflakeModule
+      (x: x.config.finalOutputs)
+    ];
 }
