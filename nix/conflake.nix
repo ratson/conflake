@@ -59,7 +59,6 @@ let
     lazyAttrsOf
     listOf
     nonEmptyStr
-    nullOr
     oneOf
     package
     raw
@@ -144,8 +143,7 @@ let
 
   systemOptionsBase = {
     formatter = {
-      type = nullOr package;
-      default = null;
+      type = package;
     };
 
     apps = {
@@ -234,14 +232,19 @@ let
       config,
       lib,
       options,
+      specialArgs,
+      src,
       ...
     }:
     let
       config' = config;
-      baseArgs = config._module.args // {
-        inherit config';
-        inherit (config) inputs src;
-      };
+      baseArgs =
+        config._module.args
+        // specialArgs
+        // {
+          inherit config' src;
+          inherit (config) inputs;
+        };
 
       fsOutputs = pipe config.index [
         (flip removeAttrs (attrNames systemOptionsBase))
@@ -260,15 +263,16 @@ let
       systemModule =
         {
           config,
-          system,
           pkgs,
           specialArgs,
+          system,
           ...
         }:
         let
           systemArgs =
-            baseArgs
+            config._module.args
             // specialArgs
+            // baseArgs
             // {
               inputs' = mapAttrs (_: selectAttr system) baseArgs.inputs;
             };
@@ -291,10 +295,10 @@ let
         in
         {
           imports = [
-            (setDefaultModuleLocation "${config'.src}/+<dir>" { config = fsSystemOutputs; })
+            (setDefaultModuleLocation "${src}/+<dir>" { config = fsSystemOutputs; })
           ]
           ++ optional options.outputs.isDefined (
-            setDefaultModuleLocation "${config'.flakePath}#outputs" {
+            setDefaultModuleLocation "${src}#flake.outputs" {
               config = pipe config'.outputs [
                 (intersectAttrs systemOptionsBase)
                 (filterAttrs (_: hasAttr system))
@@ -305,7 +309,11 @@ let
 
           freeformType = lazyAttrsOf unspecified;
 
-          options = mapAttrs (_: mkOption) systemOptionsBase;
+          options = mapAttrs (_: mkOption) (
+            lib.recursiveUpdate systemOptionsBase {
+              formatter.default = pkgs.nixfmt-tree;
+            }
+          );
 
           config = {
             _module.args = systemArgs;
@@ -316,10 +324,6 @@ let
       options = {
         inputs = mkOption {
           type = lazyAttrsOf raw;
-        };
-
-        src = mkOption {
-          type = types.path;
         };
 
         outputs = mkOption {
@@ -359,9 +363,14 @@ let
           default = lib.systems.flakeExposed;
         };
 
+        formatter = mkOption {
+          type = lib.types.bool;
+          default = true;
+        };
+
         index = mkOption {
           type = types.pathTree;
-          default = collectIndex { root = config.src; };
+          default = collectIndex { root = src; };
         };
 
         transform = mkOption {
@@ -382,16 +391,13 @@ let
           default = attrNames systemOptionsBase;
         };
 
-        flakePath = mkOption {
-          type = lib.types.path;
-          readOnly = true;
-          default = "${config.inputs.self or config.src}/flake.nix";
-        };
-
         finalOutputs = mkOption {
           type = types.outputs;
           readOnly = true;
-          apply = config.transform;
+          apply = flip pipe [
+            (flip removeAttrs (optional (!config.formatter) "formatter"))
+            config.transform
+          ];
         };
 
         packagesOverlay = mkOption {
@@ -425,7 +431,6 @@ let
               pkgs' = makeScope pkgs.newScope (
                 flip pipe [
                   (scope: config.perSystem system (pkgs // scope) pkgs)
-                  (filterAttrs (k: v: if k == "formatter" && v == null then false else true))
                   (
                     x:
                     x.legacyPackages
@@ -450,37 +455,33 @@ let
       };
     };
 
-  evalConflakeModule =
-    module:
+  mkConflake =
+    src: module:
     evalModules {
       class = "conflake";
       modules = [
         (setDefaultModuleLocation __curPos.file coreModule)
-        (
-          { config, ... }:
-          {
-            imports = [
-              (setDefaultModuleLocation config.flakePath module)
-            ];
-          }
-        )
+        (setDefaultModuleLocation "${src}#flake" module)
       ];
+      specialArgs = {
+        inherit src;
+      };
     };
 in
 {
   inherit
     collectIndex
     collectPaths
-    evalConflakeModule
+    mkConflake
     selectAttr
     transposeAttrs
     types
     ;
 
   __functor =
-    _:
+    _: src:
     flip pipe [
-      evalConflakeModule
+      (mkConflake src)
       (x: x.config.finalOutputs)
     ];
 }

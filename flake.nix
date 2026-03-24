@@ -6,10 +6,8 @@
     let
       conflake = import ./nix/conflake.nix inputs;
     in
-    conflake {
+    conflake ./nix {
       inherit inputs;
-
-      src = ./nix;
 
       perSystem =
         { pkgs, ... }:
