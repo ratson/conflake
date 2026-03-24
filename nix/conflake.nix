@@ -19,6 +19,7 @@ let
   inherit (inputs.nixpkgs) lib;
   inherit (lib)
     attrNames
+    composeManyExtensions
     evalModules
     filterAttrs
     fix
@@ -30,6 +31,7 @@ let
     hasPrefix
     hasSuffix
     head
+    isFunction
     makeScope
     mapAttrsRecursive
     mergeAttrs
@@ -53,6 +55,7 @@ let
   inherit (lib.types)
     coercedTo
     deferredModule
+    functionTo
     lazyAttrsOf
     listOf
     nonEmptyStr
@@ -201,6 +204,14 @@ let
           throw "The option `${showOption loc}' has conflicting definitions in ${showFiles (getFiles defs)}";
     };
 
+    overlay = mkOptionType {
+      name = "overlay";
+      description = "nixpkgs overlay";
+      descriptionClass = "noun";
+      check = isFunction;
+      merge = _: defs: composeManyExtensions (getValues defs);
+    };
+
     packages = lazyAttrsOf package;
 
     systems = pipe (uniq (listOf nonEmptyStr)) [
@@ -247,75 +258,83 @@ let
         ))
       ];
 
+      mkSystemConfig =
+        system: final: prev:
+        let
+          inherit (final) callPackage;
+          inputs' = mapAttrs (_: selectAttr system) inputs;
+
+          systemArgs = {
+            inherit inputs' system;
+            pkgs = final;
+            pkgs' = prev;
+          }
+          // baseArgs;
+
+          fsSystemOutputs = pipe index [
+            (intersectAttrs systemOptionsBase)
+            (mapAttrsRecursive (
+              p: f:
+              let
+                p0 = head p;
+                importArgs = {
+                  attrPath = p;
+                  filePath = f;
+                }
+                // systemArgs;
+                f' = import f importArgs;
+              in
+              if elem p0 config.packageKeys then callPackage f' { } else f'
+            ))
+          ];
+
+          systemModule = {
+            freeformType = lazyAttrsOf unspecified;
+
+            options = mapAttrs (k: mkOption) (
+              recursiveUpdate systemOptionsBase {
+                formatter.default = prev.nixfmt-tree;
+              }
+            );
+
+            config._module.args = systemArgs;
+          };
+
+          result = evalModules {
+            class = "conflake.system2.${system}";
+            modules = [
+              (setDefaultModuleLocation __curPos.file systemModule)
+              (setDefaultModuleLocation "${config.src}/+<dir>" { config = fsSystemOutputs; })
+              (setDefaultModuleLocation "${flakePath}#perSystem" config.perSystem)
+            ]
+            ++ optional options.outputs.isDefined (
+              setDefaultModuleLocation "${flakePath}#outputs" {
+                config = pipe outputs [
+                  (intersectAttrs systemOptionsBase)
+                  (filterAttrs (_: hasAttr system))
+                  (mapAttrs (_: getAttr system))
+                ];
+              }
+            );
+          };
+        in
+        result.config;
+
       systemOutputs = pipe config.systems [
         (flip genAttrs (
           system:
           let
             pkgs = inputs.nixpkgs.legacyPackages.${system};
-            inputs' = mapAttrs (_: selectAttr system) inputs;
 
             pkgs' = makeScope pkgs.newScope (
               scope:
               let
-                inherit (scope) callPackage;
-
-                systemArgs = {
-                  inherit inputs' scope system;
-                  pkgs = pkgs // scope;
-                }
-                // baseArgs;
-
-                fsSystemOutputs = pipe index [
-                  (intersectAttrs systemOptionsBase)
-                  (mapAttrsRecursive (
-                    p: f:
-                    let
-                      p0 = head p;
-                      importArgs = {
-                        attrPath = p;
-                        filePath = f;
-                      }
-                      // systemArgs;
-                      f' = import f importArgs;
-                    in
-                    if elem p0 config.packageKeys then callPackage f' { } else f'
-                  ))
-                ];
-
-                systemModule = {
-                  freeformType = lazyAttrsOf unspecified;
-
-                  options = mapAttrs (k: mkOption) (
-                    recursiveUpdate systemOptionsBase {
-                      formatter.default = pkgs.nixfmt-tree;
-                    }
-                  );
-
-                  config._module.args = systemArgs;
-                };
-
-                result = evalModules {
-                  class = "conflake.system.${system}";
-                  modules = [
-                    (setDefaultModuleLocation __curPos.file systemModule)
-                    (setDefaultModuleLocation "${config.src}/+<dir>" { config = fsSystemOutputs; })
-                    (setDefaultModuleLocation "${flakePath}#perSystem" config.perSystem)
-                  ]
-                  ++ optional options.outputs.isDefined (
-                    setDefaultModuleLocation "${flakePath}#outputs" {
-                      config = pipe outputs [
-                        (intersectAttrs systemOptionsBase)
-                        (filterAttrs (_: hasAttr system))
-                        (mapAttrs (_: getAttr system))
-                      ];
-                    }
-                  );
-                };
+                config = mkSystemConfig system (pkgs // scope) pkgs;
               in
-              result.config.legacyPackages
-              // result.config.packages
+              config.legacyPackages
+              // config.packages
               // {
-                _config_ = result.config;
+                _config_ = config;
               }
             );
           in
@@ -355,6 +374,11 @@ let
           default = true;
         };
 
+        transform = mkOption {
+          type = functionTo (lazyAttrsOf types.outputsValue);
+          default = lib.id;
+        };
+
         packageKeys = mkOption {
           type = listOf nonEmptyStr;
           default = pipe systemOptionsBase [
@@ -370,14 +394,28 @@ let
 
         flakePath = mkOption {
           type = lib.types.path;
-          default = "${config.inputs.self or config.src}/flake.nix";
           readOnly = true;
+          default = "${config.inputs.self or config.src}/flake.nix";
         };
 
         finalOutputs = mkOption {
           type = types.outputs;
           readOnly = true;
-          apply = flip removeAttrs (optional (!config.formatter) "formatter");
+          apply = flip pipe [
+            (flip removeAttrs (optional (!config.formatter) "formatter"))
+            config.transform
+          ];
+        };
+
+        packagesOverlay = mkOption {
+          type = types.overlay;
+          readOnly = true;
+          default =
+            final: prev:
+            let
+              config = mkSystemConfig prev.stdenv.hostPlatform.system final prev;
+            in
+            config.legacyPackages // config.packages;
         };
       };
 
