@@ -43,7 +43,6 @@ let
     nameValuePair
     optional
     pipe
-    recursiveUpdate
     remove
     removePrefix
     removeSuffix
@@ -60,6 +59,7 @@ let
     lazyAttrsOf
     listOf
     nonEmptyStr
+    nullOr
     oneOf
     package
     raw
@@ -110,13 +110,11 @@ let
 
   selectAttr = attr: mapAttrs (_: v: v.${attr} or { });
 
-  transposeAttrs =
-    attrs:
-    pipe attrs [
-      (mapAttrs (k: mapAttrs (_: v: { ${k} = v; })))
-      attrValues
-      (foldAttrs mergeAttrs { })
-    ];
+  transposeAttrs = flip pipe [
+    (mapAttrs (k: mapAttrs (_: v: { ${k} = v; })))
+    attrValues
+    (foldAttrs mergeAttrs { })
+  ];
 
   collectIndex =
     { root }:
@@ -133,7 +131,12 @@ let
           (depth == 1 && type == "directory" && hasPrefix "+" name)
           || (depth > 1 && (type == "directory" || (type == "regular" && hasSuffix ".nix" name)))
         );
-      mkName = { name, ... }: removePrefix "+" (removeSuffix ".nix" name);
+      mkName =
+        { name, ... }:
+        pipe name [
+          (removePrefix "+")
+          (removeSuffix ".nix")
+        ];
       mkDirValue =
         { depth, path, ... }@args:
         if depth > 1 && pathExists (path + /default.nix) then path + /default.nix else collectPaths args;
@@ -141,7 +144,8 @@ let
 
   systemOptionsBase = {
     formatter = {
-      type = package;
+      type = nullOr package;
+      default = null;
     };
 
     apps = {
@@ -258,12 +262,16 @@ let
           config,
           system,
           pkgs,
+          specialArgs,
           ...
         }:
         let
-          systemArgs = baseArgs // {
-            inputs' = mapAttrs (_: selectAttr system) baseArgs.inputs;
-          };
+          systemArgs =
+            baseArgs
+            // specialArgs
+            // {
+              inputs' = mapAttrs (_: selectAttr system) baseArgs.inputs;
+            };
 
           fsSystemOutputs = pipe config'.index [
             (intersectAttrs systemOptionsBase)
@@ -297,11 +305,7 @@ let
 
           freeformType = lazyAttrsOf unspecified;
 
-          options = mapAttrs (_: mkOption) (
-            recursiveUpdate systemOptionsBase {
-              formatter.default = pkgs.nixfmt-tree;
-            }
-          );
+          options = mapAttrs (_: mkOption) systemOptionsBase;
 
           config = {
             _module.args = systemArgs;
@@ -328,6 +332,7 @@ let
               systemModule
             ];
           };
+          default = { };
           apply =
             module: system: final: prev:
             pipe "perSystem" [
@@ -352,11 +357,6 @@ let
         systems = mkOption {
           type = types.systems;
           default = lib.systems.flakeExposed;
-        };
-
-        formatter = mkOption {
-          type = lib.types.bool;
-          default = true;
         };
 
         index = mkOption {
@@ -391,10 +391,7 @@ let
         finalOutputs = mkOption {
           type = types.outputs;
           readOnly = true;
-          apply = flip pipe [
-            (flip removeAttrs (optional (!config.formatter) "formatter"))
-            config.transform
-          ];
+          apply = config.transform;
         };
 
         packagesOverlay = mkOption {
@@ -428,6 +425,7 @@ let
               pkgs' = makeScope pkgs.newScope (
                 flip pipe [
                   (scope: config.perSystem system (pkgs // scope) pkgs)
+                  (filterAttrs (k: v: if k == "formatter" && v == null then false else true))
                   (
                     x:
                     x.legacyPackages
