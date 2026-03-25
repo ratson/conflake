@@ -224,6 +224,8 @@ let
     ];
   });
 
+  currentFile = __curPos.file or ./conflake.nix;
+
   coreModule =
     {
       config,
@@ -234,13 +236,14 @@ let
     }@toplevel:
     let
       config' = config;
-      baseArgs =
+      baseArgs = mergeAttrsList [
         config._module.args
-        // specialArgs
-        // {
+        specialArgs
+        {
           inherit config';
           inherit (config) inputs src;
-        };
+        }
+      ];
 
       fsOutputs = pipe config.index [
         (flip removeAttrs config.systemKeys)
@@ -268,7 +271,11 @@ let
           moduleArgs = baseArgs // {
             inputs' = selectAttrs' system baseArgs.inputs;
           };
-          systemArgs = config._module.args // moduleArgs // specialArgs;
+          systemArgs = mergeAttrsList [
+            config._module.args
+            moduleArgs
+            specialArgs
+          ];
 
           fsSystemOutputs = pipe config'.index [
             (pickAttrs config'.systemKeys)
@@ -348,17 +355,21 @@ let
             module: system: final: prev:
             pipe "perSystem" [
               (k: {
-                modules = [ module ];
+                modules = [
+                  (setDefaultModuleLocation currentFile {
+                    _module.args = {
+                      pkgs = mkOptionDefault final;
+                      pkgs' = mkOptionDefault prev;
+                    };
+                  })
+                  (setDefaultModuleLocation currentFile module)
+                ];
                 class = "conflake.${k}";
                 prefix = [
                   k
                   system
                 ];
-                specialArgs = {
-                  inherit system;
-                  pkgs = final;
-                  pkgs' = prev;
-                };
+                specialArgs = { inherit system; };
               })
               evalModules
               (x: x.config)
@@ -384,7 +395,7 @@ let
         };
 
         transform = mkOption {
-          type = functionTo (lazyAttrsOf types.outputsValue);
+          type = functionTo types.outputs;
           default = lib.id;
         };
 
@@ -469,8 +480,8 @@ let
     evalModules {
       class = "conflake";
       modules = [
-        (setDefaultModuleLocation __curPos.file coreModule)
-        (setDefaultModuleLocation "flake.nix#conflake" module)
+        (setDefaultModuleLocation currentFile coreModule)
+        module
       ];
     };
 in
@@ -488,7 +499,9 @@ in
   __functor =
     _: srcOrModule:
     let
+      wrap = setDefaultModuleLocation "flake.nix#conflake";
       f = flip pipe [
+        (setDefaultModuleLocation currentFile)
         mkConflake
         (x: x.config.finalOutputs)
       ];
@@ -496,11 +509,9 @@ in
     if isPath srcOrModule then
       module:
       f {
-        imports = [
-          { src = srcOrModule; }
-          module
-        ];
+        imports = [ (wrap module) ];
+        config.src = srcOrModule;
       }
     else
-      f srcOrModule;
+      f (wrap srcOrModule);
 }
