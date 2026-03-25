@@ -113,7 +113,9 @@ let
       listToAttrs
     ];
 
-  selectAttr = attr: mapAttrs (_: v: v.${attr} or { });
+  selectAttrs = name: mapAttrs (_: v: v.${name} or { });
+
+  selectAttrs' = name: mapAttrs (_: selectAttrs name);
 
   transposeAttrs = flip pipe [
     (mapAttrs (k: mapAttrs (_: v: { ${k} = v; })))
@@ -200,7 +202,7 @@ let
 
     outputsValue = mkOptionType {
       name = "outputsValue";
-      description = "outputs value";
+      description = "outputs attribute value";
       descriptionClass = "noun";
       merge =
         loc: defs:
@@ -214,7 +216,7 @@ let
 
     overlay = mkOptionType {
       name = "overlay";
-      description = "nixpkgs overlay";
+      description = "nixpkgs overlay (a function that takes `final` and `prev` and returns an attribute set)";
       descriptionClass = "noun";
       check = isFunction;
       merge = _: defs: composeManyExtensions (getValues defs);
@@ -280,7 +282,7 @@ let
             // specialArgs
             // baseArgs
             // {
-              inputs' = mapAttrs (_: selectAttr system) baseArgs.inputs;
+              inputs' = selectAttrs' system baseArgs.inputs;
             };
 
           fsSystemOutputs = pipe config'.index [
@@ -485,7 +487,8 @@ in
     collectIndex
     collectPaths
     mkConflake
-    selectAttr
+    selectAttrs
+    selectAttrs'
     transposeAttrs
     types
     ;
