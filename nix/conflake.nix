@@ -7,7 +7,6 @@ let
     elem
     getAttr
     hasAttr
-    intersectAttrs
     isAttrs
     isPath
     isString
@@ -68,7 +67,6 @@ let
     oneOf
     package
     raw
-    submodule
     uniq
     unspecified
     ;
@@ -112,6 +110,8 @@ let
       (remove null)
       listToAttrs
     ];
+
+  pickAttrs = names: filterAttrs (k: _: elem k names);
 
   selectAttrs = name: mapAttrs (_: v: v.${name} or { });
 
@@ -186,19 +186,7 @@ let
       self.legacyPackages
     ]);
 
-    outputs = submodule {
-      freeformType = lazyAttrsOf self.outputsValue;
-
-      options = mapAttrs (
-        k: v:
-        mkOption (
-          mergeAttrs v {
-            type = lazyAttrsOf v.type;
-            default = { };
-          }
-        )
-      ) systemOptionsBase;
-    };
+    outputs = lazyAttrsOf self.outputsValue;
 
     outputsValue = mkOptionType {
       name = "outputsValue";
@@ -255,7 +243,7 @@ let
         };
 
       fsOutputs = pipe config.index [
-        (flip removeAttrs (attrNames systemOptionsBase))
+        (flip removeAttrs config.systemKeys)
         (mapAttrsRecursive (
           p: f:
           let
@@ -286,7 +274,7 @@ let
             };
 
           fsSystemOutputs = pipe config'.index [
-            (intersectAttrs systemOptionsBase)
+            (pickAttrs config'.systemKeys)
             (mapAttrsRecursive (
               p: f:
               let
@@ -297,7 +285,7 @@ let
                 };
                 f' = import f importArgs;
               in
-              if elem p0 config'.packageKeys then pkgs.callPackage f' { } else f'
+              if elem p0 config'.packagesKeys then pkgs.callPackage f' { } else f'
             ))
           ];
         in
@@ -308,7 +296,7 @@ let
           ++ optional toplevel.options.outputs.isDefined (
             setDefaultModuleLocation "${src}#flake.outputs" {
               config = pipe config'.outputs [
-                (intersectAttrs systemOptionsBase)
+                (pickAttrs config'.systemKeys)
                 (filterAttrs (_: hasAttr system))
                 (mapAttrs (_: getAttr system))
               ];
@@ -393,7 +381,7 @@ let
           default = lib.id;
         };
 
-        packageKeys = mkOption {
+        packagesKeys = mkOption {
           type = listOf nonEmptyStr;
           default = pipe systemOptionsBase [
             (filterAttrs (_: v: v.type.name == "lazyAttrsOf"))
@@ -456,7 +444,7 @@ let
                 ]
               );
             in
-            pkgs'._outputs_
+            filterAttrs (k: v: !(elem k config'.packagesKeys && v == { })) pkgs'._outputs_
           ))
           transposeAttrs
         ];
