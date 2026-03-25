@@ -253,6 +253,7 @@ let
             importArgs = baseArgs // {
               attrPath = p;
               filePath = f;
+              name = last p;
             };
           in
           import f importArgs
@@ -290,8 +291,8 @@ let
                   {
                     attrPath = p;
                     filePath = f;
+                    name = last p;
                   }
-                  (optionalAttrs isPackage { pname = last p; })
                 ];
                 f' = import f importArgs;
               in
