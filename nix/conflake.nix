@@ -32,6 +32,7 @@ let
     hasSuffix
     head
     isFunction
+    last
     makeScope
     mapAttrsRecursive
     mergeAttrs
@@ -229,7 +230,6 @@ let
       lib,
       options,
       specialArgs,
-      src,
       ...
     }@toplevel:
     let
@@ -238,8 +238,8 @@ let
         config._module.args
         // specialArgs
         // {
-          inherit config' src;
-          inherit (config) inputs;
+          inherit config';
+          inherit (config) inputs src;
         };
 
       fsOutputs = pipe config.index [
@@ -265,13 +265,10 @@ let
           ...
         }:
         let
-          systemArgs =
-            config._module.args
-            // specialArgs
-            // baseArgs
-            // {
-              inputs' = selectAttrs' system baseArgs.inputs;
-            };
+          moduleArgs = baseArgs // {
+            inputs' = selectAttrs' system baseArgs.inputs;
+          };
+          systemArgs = config._module.args // moduleArgs // specialArgs;
 
           fsSystemOutputs = pipe config'.index [
             (pickAttrs config'.systemKeys)
@@ -279,22 +276,28 @@ let
               p: f:
               let
                 p0 = head p;
-                importArgs = systemArgs // {
-                  attrPath = p;
-                  filePath = f;
-                };
+                isPackage = elem p0 config'.packagesKeys;
+
+                importArgs = mergeAttrsList [
+                  systemArgs
+                  {
+                    attrPath = p;
+                    filePath = f;
+                  }
+                  (optionalAttrs isPackage { pname = last p; })
+                ];
                 f' = import f importArgs;
               in
-              if elem p0 config'.packagesKeys then pkgs.callPackage f' { } else f'
+              if isPackage then pkgs.callPackage f' { } else f'
             ))
           ];
         in
         {
           imports = [
-            (setDefaultModuleLocation "${src}/+<dir>" { config = fsSystemOutputs; })
+            (setDefaultModuleLocation "${config'.src}/+<dir>" { config = fsSystemOutputs; })
           ]
           ++ optional toplevel.options.outputs.isDefined (
-            setDefaultModuleLocation "${src}#flake.outputs" {
+            setDefaultModuleLocation "${config'.src}#flake.outputs" {
               config = pipe config'.outputs [
                 (pickAttrs config'.systemKeys)
                 (filterAttrs (_: hasAttr system))
@@ -316,7 +319,7 @@ let
           ];
 
           config = {
-            _module.args = systemArgs;
+            _module.args = moduleArgs;
           };
         };
     in
@@ -324,6 +327,10 @@ let
       options = {
         inputs = mkOption {
           type = lazyAttrsOf raw;
+        };
+
+        src = mkOption {
+          type = types.path;
         };
 
         outputs = mkOption {
@@ -373,7 +380,7 @@ let
 
         index = mkOption {
           type = types.pathTree;
-          default = collectIndex { root = src; };
+          default = collectIndex { root = config.src; };
         };
 
         transform = mkOption {
@@ -458,16 +465,13 @@ let
     };
 
   mkConflake =
-    src: module:
+    module:
     evalModules {
       class = "conflake";
       modules = [
         (setDefaultModuleLocation __curPos.file coreModule)
-        (setDefaultModuleLocation "${src}#flake" module)
+        (setDefaultModuleLocation "flake.nix#conflake" module)
       ];
-      specialArgs = {
-        inherit src;
-      };
     };
 in
 {
@@ -482,9 +486,21 @@ in
     ;
 
   __functor =
-    _: src:
-    flip pipe [
-      (mkConflake src)
-      (x: x.config.finalOutputs)
-    ];
+    _: srcOrModule:
+    let
+      f = flip pipe [
+        mkConflake
+        (x: x.config.finalOutputs)
+      ];
+    in
+    if isPath srcOrModule then
+      module:
+      f {
+        imports = [
+          { src = srcOrModule; }
+          module
+        ];
+      }
+    else
+      f srcOrModule;
 }
