@@ -304,7 +304,7 @@ let
             (setDefaultModuleLocation "${config'.src}/+<dir>" { config = fsSystemOutputs; })
           ]
           ++ optional toplevel.options.outputs.isDefined (
-            setDefaultModuleLocation "${config'.src}#flake.outputs" {
+            setDefaultModuleLocation "flake.nix#conflake.outputs" {
               config = pipe config'.outputs [
                 (pickAttrs config'.systemKeys)
                 (filterAttrs (_: hasAttr system))
@@ -484,6 +484,12 @@ let
         module
       ];
     };
+
+  warnPathModule =
+    x:
+    lib.warnIf (
+      isPath x && lib.pathIsDirectory x
+    ) "`conflake ./. {}` is no longer supported, migrate it to `conflake { src = ./.; }`" x;
 in
 {
   inherit
@@ -497,21 +503,11 @@ in
     ;
 
   __functor =
-    _: srcOrModule:
-    let
-      wrap = setDefaultModuleLocation "flake.nix#conflake";
-      f = flip pipe [
-        (setDefaultModuleLocation currentFile)
-        mkConflake
-        (x: x.config.finalOutputs)
-      ];
-    in
-    if isPath srcOrModule then
-      module:
-      f {
-        imports = [ (wrap module) ];
-        config.src = srcOrModule;
-      }
-    else
-      f (wrap srcOrModule);
+    _:
+    flip pipe [
+      warnPathModule
+      (setDefaultModuleLocation "flake.nix#conflake")
+      mkConflake
+      (x: x.config.finalOutputs)
+    ];
 }

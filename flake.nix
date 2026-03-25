@@ -6,8 +6,10 @@
     let
       conflake = import ./nix/conflake.nix inputs;
     in
-    conflake ./nix {
+    conflake {
       inherit inputs;
+
+      src = ./nix;
 
       formatter = true;
 
