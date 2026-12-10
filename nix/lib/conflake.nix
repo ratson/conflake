@@ -278,6 +278,13 @@ let
             ];
         };
 
+        pkgs = mkOption {
+          type = pipe (lazyAttrsOf raw) [
+            (coercedTo (functionTo (lazyAttrsOf raw)) (genAttrs config.systems))
+          ];
+          default = config.inputs.nixpkgs.legacyPackages;
+        };
+
         systems = mkOption {
           type = types.systems;
           default = lib.systems.flakeExposed;
@@ -335,7 +342,7 @@ let
           (flip genAttrs (
             system:
             let
-              pkgs = config.inputs.nixpkgs.legacyPackages.${system};
+              pkgs = config.pkgs.${system};
 
               pkgs' = makeScope pkgs.newScope (
                 flip pipe [
