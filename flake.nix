@@ -4,12 +4,13 @@
   outputs =
     inputs:
     let
-      conflake = import ./nix/conflake.nix inputs;
+      lib = import ./nix/lib/default.nix inputs;
+      inherit (lib) conflake;
     in
     conflake {
       inherit inputs;
 
-      src = ./nix;
+      dir = ./nix;
 
       formatter = true;
 
@@ -24,9 +25,8 @@
         };
 
       outputs = {
+        inherit lib;
         inherit (conflake) __functor;
-
-        lib = { inherit conflake; };
       };
     };
 

@@ -1,37 +1,24 @@
-inputs:
+{ inputs, lib' }:
 
 let
   inherit (builtins)
-    all
-    attrValues
     elem
     getAttr
     hasAttr
-    isAttrs
-    isPath
     isString
-    length
-    listToAttrs
     mapAttrs
     pathExists
-    readDir
     ;
   inherit (inputs.nixpkgs) lib;
   inherit (lib)
     attrNames
-    composeManyExtensions
     evalModules
     filterAttrs
-    fix
     flip
-    foldAttrs
     genAttrs
-    getFiles
-    getValues
     hasPrefix
     hasSuffix
     head
-    isFunction
     last
     makeScope
     mapAttrsRecursive
@@ -41,90 +28,36 @@ let
     mkMerge
     mkOption
     mkOptionDefault
-    mkOptionType
     mkPackageOption
-    nameValuePair
     optional
     optionalAttrs
     pipe
-    remove
     removePrefix
     removeSuffix
     setDefaultModuleLocation
-    showFiles
-    showOption
     ;
-
   inherit (lib.types)
     bool
     coercedTo
     deferredModuleWith
-    either
     functionTo
     lazyAttrsOf
     listOf
     nonEmptyStr
     nullOr
-    oneOf
     package
     raw
-    uniq
     unspecified
     ;
+  inherit (lib')
+    collectPaths
+    pickAttrs
+    selectAttrs'
+    transposeAttrs
+    types
+    ;
 
-  collectPaths =
-    {
-      root,
-      ignore ? _: false,
-      mkName ? { name, ... }: name,
-      mkDirValue ? collectPaths,
-      # internal state
-      depth ? 0,
-      dir ? root,
-      path ? root,
-      name ? null,
-      type ? null,
-    }@args:
-    pipe path [
-      readDir
-      (mapAttrs (
-        name: type:
-        let
-          args' = args // {
-            inherit name type;
-            depth = depth + 1;
-            dir = path;
-            path = path + /${name};
-          };
-          isIgnored = ignore args';
-        in
-        if isIgnored then
-          null
-        else if type == "directory" then
-          nameValuePair (mkName args') (mkDirValue args')
-        else if type == "regular" then
-          nameValuePair (mkName args') args'.path
-        else
-          null
-      ))
-      attrValues
-      (remove null)
-      listToAttrs
-    ];
-
-  pickAttrs = names: filterAttrs (k: _: elem k names);
-
-  selectAttrs = name: mapAttrs (_: v: v.${name} or { });
-
-  selectAttrs' = name: mapAttrs (_: selectAttrs name);
-
-  transposeAttrs = flip pipe [
-    (mapAttrs (k: mapAttrs (_: v: { ${k} = v; })))
-    attrValues
-    (foldAttrs mergeAttrs { })
-  ];
-
-  collectIndex =
+  collectTree =
     { root }:
     collectPaths {
       inherit root;
@@ -151,10 +84,6 @@ let
     };
 
   systemOptionsBase = {
-    formatter = {
-      type = package;
-    };
-
     apps = {
       type = types.packages;
       default = { };
@@ -170,6 +99,10 @@ let
       default = { };
     };
 
+    formatter = {
+      type = package;
+    };
+
     legacyPackages = {
       type = types.legacyPackages;
       default = { };
@@ -180,49 +113,6 @@ let
       default = { };
     };
   };
-
-  types = fix (self: {
-    legacyPackages = lazyAttrsOf (oneOf [
-      package
-      self.legacyPackages
-    ]);
-
-    outputs = lazyAttrsOf self.outputsValue;
-
-    outputsValue = mkOptionType {
-      name = "outputsValue";
-      description = "outputs attribute value";
-      descriptionClass = "noun";
-      merge =
-        loc: defs:
-        if (length defs) == 1 then
-          (head defs).value
-        else if all isAttrs (getValues defs) then
-          (lazyAttrsOf self.outputsValue).merge loc defs
-        else
-          throw "The option `${showOption loc}` has conflicting definitions in ${showFiles (getFiles defs)}";
-    };
-
-    overlay = mkOptionType {
-      name = "overlay";
-      description = "nixpkgs overlay (a function that takes `final` and `prev` and returns an attribute set)";
-      descriptionClass = "noun";
-      check = isFunction;
-      merge = _: defs: composeManyExtensions (getValues defs);
-    };
-
-    packages = lazyAttrsOf package;
-
-    path = lib.types.path // {
-      check = isPath;
-    };
-
-    pathTree = lazyAttrsOf (either self.path self.pathTree);
-
-    systems = pipe (uniq (listOf nonEmptyStr)) [
-      (coercedTo package import)
-    ];
-  });
 
   currentFile = __curPos.file or ./conflake.nix;
 
@@ -240,12 +130,12 @@ let
         config._module.args
         specialArgs
         {
-          inherit config';
-          inherit (config) inputs src;
+          inherit config' lib;
+          inherit (config) inputs tree;
         }
       ];
 
-      fsOutputs = pipe config.index [
+      fsOutputs = pipe config.dir [
         (flip removeAttrs config.systemKeys)
         (mapAttrsRecursive (
           p: f:
@@ -278,7 +168,7 @@ let
             specialArgs
           ];
 
-          fsSystemOutputs = pipe config'.index [
+          fsSystemOutputs = pipe config'.dir [
             (pickAttrs config'.systemKeys)
             (mapAttrsRecursive (
               p: f:
@@ -302,7 +192,7 @@ let
         in
         {
           imports = [
-            (setDefaultModuleLocation "${config'.src}/+<dir>" { config = fsSystemOutputs; })
+            (setDefaultModuleLocation "<dir>/+<name>" { config = fsSystemOutputs; })
           ]
           ++ optional toplevel.options.outputs.isDefined (
             setDefaultModuleLocation "flake.nix#conflake.outputs" {
@@ -333,12 +223,23 @@ let
     in
     {
       options = {
-        inputs = mkOption {
-          type = lazyAttrsOf raw;
+        dir = mkOption {
+          type = pipe types.pathTree [
+            (coercedTo types.path (root: collectTree { inherit root; }))
+          ];
+          default = { };
         };
 
-        src = mkOption {
-          type = types.path;
+        formatter = mkOption {
+          type = pipe nonEmptyStr [
+            nullOr
+            (coercedTo bool (x: if x then "nixfmt-tree" else null))
+          ];
+          default = null;
+        };
+
+        inputs = mkOption {
+          type = lazyAttrsOf raw;
         };
 
         outputs = mkOption {
@@ -380,19 +281,6 @@ let
         systems = mkOption {
           type = types.systems;
           default = lib.systems.flakeExposed;
-        };
-
-        formatter = mkOption {
-          type = pipe nonEmptyStr [
-            nullOr
-            (coercedTo bool (x: if x then "nixfmt-tree" else null))
-          ];
-          default = null;
-        };
-
-        index = mkOption {
-          type = types.pathTree;
-          default = collectIndex { root = config.src; };
         };
 
         transform = mkOption {
@@ -485,28 +373,13 @@ let
         module
       ];
     };
-
-  warnPathModule =
-    x:
-    lib.warnIf (
-      isPath x && lib.pathIsDirectory x
-    ) "`conflake ./. {}` is no longer supported, migrate it to `conflake { src = ./.; }`" x;
 in
 {
-  inherit
-    collectIndex
-    collectPaths
-    mkConflake
-    selectAttrs
-    selectAttrs'
-    transposeAttrs
-    types
-    ;
+  inherit collectTree mkConflake;
 
   __functor =
     _:
     flip pipe [
-      warnPathModule
       (setDefaultModuleLocation "flake.nix#conflake")
       mkConflake
       (x: x.config.finalOutputs)
