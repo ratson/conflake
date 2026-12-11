@@ -5,6 +5,7 @@ let
     elem
     getAttr
     hasAttr
+    isPath
     isString
     mapAttrs
     pathExists
@@ -385,10 +386,21 @@ in
   inherit collectTree mkConflake;
 
   __functor =
-    _:
-    flip pipe [
-      (setDefaultModuleLocation "flake.nix#conflake")
-      mkConflake
-      (x: x.config.finalOutputs)
-    ];
+    _: dirOrModule:
+    let
+      wrap = setDefaultModuleLocation "flake.nix#conflake";
+      f = flip pipe [
+        wrap
+        mkConflake
+        (x: x.config.finalOutputs)
+      ];
+    in
+    if isPath dirOrModule && lib.pathIsDirectory dirOrModule then
+      module:
+      f {
+        imports = [ (wrap module) ];
+        config.dir = dirOrModule;
+      }
+    else
+      f dirOrModule;
 }
